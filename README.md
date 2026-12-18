@@ -1,4 +1,4 @@
-# OFF585 Interactive Grading Sheet Helper
+# Interactive Grading Sheet Helper
 
 Interactive grading workbook builder that creates a linked `GradeBook` summary sheet and per-candidate multi-grader sheets, supporting both **Google Sheets** (via `gspread`) and local **Excel (`.xlsx`)** export with formulas and a grade distribution bar chart.
 
