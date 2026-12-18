@@ -1,0 +1,30 @@
+# Google service account keys and OAuth credentials
+*credentials*.json
+*service-account*.json
+*service_account*.json
+client_secret*.json
+token.json
+token.pickle
+
+# Local secrets and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Candidate papers, saved grading settings and exported gradebooks
+papers/
+grading_config.json
+*.xlsx
+
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# macOS metadata
+.DS_Store

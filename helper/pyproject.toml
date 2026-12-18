@@ -1,0 +1,23 @@
+[project]
+name = "off585-grading-helper"
+version = "0.2.0"
+description = "Interactive grading sheet generator for Google Sheets and Excel (.xlsx)"
+authors = [
+    { name = "Hugo-build", email = "62174190+Hugo-build@users.noreply.github.com" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "gspread>=6.0.0",
+    "google-auth>=2.28.0",
+    "openpyxl>=3.1.0",
+    "typer>=0.12.3",
+    "rich>=13.7.1",
+    "python-dotenv>=1.0.1",
+    "pandas>=2.3.2",
+    "numpy>=2.2.6",
+    "matplotlib>=3.10.6",
+    "pip>=25.2",
+]
+
+[tool.uv]
+package = false
