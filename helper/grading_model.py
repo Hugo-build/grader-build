@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 import json
 from pathlib import Path
 import re
+import secrets
+import string
 from typing import Any
 
 
@@ -127,9 +130,14 @@ def default_grade_scale() -> list[GradeThreshold]:
     ]
 
 
+def default_workbook_title() -> str:
+    suffix = secrets.choice(string.ascii_letters + string.digits)
+    return f"GradingSheet_{datetime.now():%Y%m%d_%H%M%S}_{suffix}"
+
+
 @dataclass
 class GradingConfig:
-    title: str = "OFF585_GradingSheet_2026"
+    title: str = field(default_factory=default_workbook_title)
     summary_sheet_name: str = "GradeBook"
     big_questions: list[BigQuestion] = field(default_factory=list)
     graders: list[str] = field(default_factory=lambda: ["Grader 1", "Grader 2"])
@@ -205,7 +213,7 @@ class GradingConfig:
         raw_scale = data.get("grade_scale")
         scale = [GradeThreshold.from_dict(g) for g in raw_scale] if raw_scale else default_grade_scale()
         return cls(
-            title=str(data.get("title", "OFF585_GradingSheet_2026")).strip() or "OFF585_GradingSheet_2026",
+            title=str(data.get("title") or "").strip() or default_workbook_title(),
             summary_sheet_name=str(data.get("summary_sheet_name", "GradeBook")).strip() or "GradeBook",
             big_questions=[BigQuestion.from_dict(bq) for bq in data.get("big_questions", [])],
             graders=[str(g).strip() for g in data.get("graders", ["Grader 1", "Grader 2"]) if str(g).strip()],
@@ -223,7 +231,6 @@ def default_config(papers_dir: str | Path | None = None) -> GradingConfig:
     resolved_papers = Path(papers_dir) if papers_dir is not None else Path(__file__).resolve().parent.parent / "papers"
     candidates = discover_candidates(resolved_papers)
     return GradingConfig(
-        title="OFF585_GradingSheet_2026",
         summary_sheet_name="GradeBook",
         big_questions=[
             BigQuestion(
@@ -284,6 +291,8 @@ def save_config(config: GradingConfig, path: str | Path) -> Path:
 
 def load_config(path: str | Path) -> GradingConfig:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if data.get("title") == "OFF585_GradingSheet_2026":
+        del data["title"]  # Migrate the original template default on load.
     return GradingConfig.from_dict(data)
 
 

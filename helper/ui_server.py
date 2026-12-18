@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+import subprocess
+import sys
 import webbrowser
 
 from grading_model import (
@@ -21,7 +23,7 @@ from grading_model import (
     sanitize_sheet_title,
     save_config,
 )
-from gsheet_writer import get_service_account_email, sync_to_google_sheet, test_google_connection
+from gsheet_writer import get_service_account_email, save_service_account, sync_to_google_sheet, test_google_connection
 from xlsx_writer import export_xlsx
 
 
@@ -532,7 +534,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="field-grid" style="margin-bottom: 12px;">
       <div>
         <label>Workbook Title (used for .xlsx filename)</label>
-        <input type="text" id="titleInput" oninput="state.title = this.value; schedulePreview();" />
+        <input type="text" id="titleInput" oninput="updateTitle(this.value)" />
       </div>
       <div>
         <label>Summary Sheet Name (Sheet 1)</label>
@@ -564,6 +566,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <span>Share target sheet (Editor) with: <code id="saEmail">Checking credentials.json...</code></span>
           <button class="sm" onclick="copySaEmail()">Copy Email</button>
         </div>
+        <div class="row-flex" style="margin-bottom:8px">
+          <button class="sm" id="uploadKey" onclick="document.getElementById('keyPicker').click()">Upload credentials</button>
+          <input type="file" id="keyPicker" accept=".json,application/json" hidden onchange="uploadCredentials(this)" />
+          <span class="muted">Google service account JSON key · stored locally</span>
+        </div>
         <details class="drive-guide">
           <summary>How to set up Google Drive and credentials.json</summary>
           <ol>
@@ -571,7 +578,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
               enable the <a href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noopener noreferrer">Google Sheets API</a>
               and create a <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">service account</a> in that project.</li>
             <li>Open the service account and choose <strong>Keys → Add key → Create new key → JSON</strong>.
-              Save the downloaded key as <code>helper/credentials.json</code> and refresh this page.
+              Click <strong>Upload credentials</strong> above and select the downloaded JSON key.
               Keep the key private. Never upload it to Drive or commit it to source control.</li>
             <li>Click <strong>Copy Email</strong> above. In <a href="https://drive.google.com/" target="_blank" rel="noopener noreferrer">Google Drive</a>,
               create a blank Google Sheet or open the target sheet. Click <strong>Share</strong>, paste the email,
@@ -640,7 +647,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </div>
         </div>
         <div class="row-flex">
-          <button class="sm" onclick="document.getElementById('papersPicker').click()">Choose folder &amp; scan</button>
+          <button class="sm" id="chooseFolder" onclick="chooseFolder()">Choose folder &amp; scan</button>
           <input type="file" id="papersPicker" webkitdirectory multiple hidden onchange="scanSelectedFolder(this)" />
           <span class="muted" id="scanSource">Only filenames are used. PDFs stay on your device.</span>
         </div>
@@ -651,7 +658,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             onkeydown="if(event.key==='Enter'){scanPapers();}" />
           <button class="sm" id="scanPathBtn" onclick="scanPapers()">Scan path</button>
         </div>
-        <div class="muted" id="papersHint" style="margin:5px 0 12px">To reuse a folder, enter its full path or a path relative to <code>helper/</code> and click Save Config JSON.</div>
+        <div class="muted" id="papersHint" style="margin:5px 0 12px">Choose a folder or enter a path relative to <code>helper/</code>. Click Save Config JSON to keep it.</div>
         <label for="newCandInput">Add student numbers manually</label>
         <div class="row-flex">
           <input type="text" id="newCandInput" placeholder="Add candidate ID(s), e.g. 5163 or 5163, 5164" style="flex:1; max-width:360px;" onkeydown="if(event.key==='Enter'){addCandidates();}" />
@@ -756,6 +763,13 @@ function renderStats() {
   `;
 }
 
+function updateTitle(title) {
+  const path = document.getElementById("xlsxPathInput");
+  if (path.value === state.title + ".xlsx") path.value = title + ".xlsx";
+  state.title = title;
+  schedulePreview();
+}
+
 function renderAll() {
   document.getElementById("papersPath").value = state.papers_dir || serverMeta.papers_dir;
   document.getElementById("scanSource").textContent = "Only filenames are used. PDFs stay on your device.";
@@ -765,7 +779,7 @@ function renderAll() {
   document.getElementById("prefillZerosCheck").checked = state.prefill_zeros !== false;
   document.getElementById("gsheetUrlInput").value = state.google_sheet_url || "";
   if (!document.getElementById("xlsxPathInput").value) {
-    document.getElementById("xlsxPathInput").value = serverMeta.default_xlsx_path || (state.title + ".xlsx");
+    document.getElementById("xlsxPathInput").value = state.title + ".xlsx";
   }
   renderQuestions();
   renderGraders();
@@ -959,12 +973,37 @@ function applyPaperScan(candidates, folder) {
   showBanner(`Loaded ${candidates.length} student IDs from ${folder}.`, "ok");
 }
 
+async function chooseFolder() {
+  const btn = document.getElementById("chooseFolder");
+  const field = document.getElementById("papersPath");
+  const previous = field.value;
+  const revision = candidateRevision;
+  btn.disabled = true;
+  try {
+    const res = await api("/api/choose-folder", "POST", { papers_dir: previous });
+    if (res.browser_picker) {
+      btn.onclick = () => document.getElementById("papersPicker").click();
+      document.getElementById("papersPicker").click();
+    } else if (res.papers_dir && revision === candidateRevision && field.value === previous) {
+      field.value = state.papers_dir = res.papers_dir;
+      applyPaperScan(res.candidates, res.papers_dir);
+    }
+  } catch (e) {
+    showBanner(e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function scanSelectedFolder(input) {
   const files = Array.from(input.files);
   input.value = "";
   if (!files.length) return;
-  // Browsers expose relative names only. Never send file contents or guess a local path.
   const folder = files[0].webkitRelativePath.split("/")[0];
+  // Browser-only selection hides parent directories.
+  document.getElementById("papersPath").value = state.papers_dir = folder;
+  document.getElementById("papersHint").textContent =
+    "Browser selection shows only the folder name. Enter the full path before saving or rescanning.";
   const ids = files
     .filter(file => file.webkitRelativePath.split("/").length === 2 && /\.pdf$/i.test(file.name))
     .map(file => file.name.slice(0, -4).trim())
@@ -1091,7 +1130,7 @@ async function resetTemplate() {
   try {
     const res = await api("/api/default-config", "GET");
     state = res.config;
-    document.getElementById("xlsxPathInput").value = serverMeta.default_xlsx_path || (state.title + ".xlsx");
+    document.getElementById("xlsxPathInput").value = state.title + ".xlsx";
     renderAll();
     showBanner("Reset to default OFF585 template.", "info");
   } catch (e) {
@@ -1152,6 +1191,28 @@ async function syncGsheet() {
     );
   } catch (e) {
     showBanner(e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function uploadCredentials(input) {
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  if (file.size > 65536) return showBanner("Choose a JSON key up to 64 KB.", "err");
+  if (serverMeta.credentials_found && !confirm("Replace the existing local Google Sheets credentials?")) return;
+  const btn = document.getElementById("uploadKey");
+  btn.disabled = true;
+  try {
+    const info = JSON.parse(await file.text());
+    const res = await api("/api/credentials", "POST", info);
+    serverMeta.credentials_found = true;
+    serverMeta.service_account_email = res.service_account_email;
+    document.getElementById("saEmail").textContent = res.service_account_email;
+    showBanner("Credentials saved. Share the sheet with the displayed email, then test the connection.", "ok");
+  } catch (e) {
+    showBanner(e instanceof SyntaxError ? "Choose a valid JSON key." : e.message, "err");
   } finally {
     btn.disabled = false;
   }
@@ -1310,7 +1371,47 @@ def make_handler(ctx: GradingUIContext):
         def do_POST(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             try:
+                if parsed.path in ("/api/credentials", "/api/choose-folder"):
+                    host = self.headers.get("Host", "")
+                    origin = self.headers.get("Origin")
+                    local = (self.client_address[0] == "127.0.0.1"
+                             and host.split(":")[0] in ("localhost", "127.0.0.1")
+                             and origin in (None, f"http://{host}"))
+                    if not local or self.headers.get_content_type() != "application/json":
+                        if parsed.path == "/api/choose-folder":
+                            self._send_json({"browser_picker": True})
+                        else:
+                            self._send_json({"error": "Upload credentials from localhost."}, HTTPStatus.FORBIDDEN)
+                        return
+                    if int(self.headers.get("Content-Length", "0")) > 65536:
+                        raise ValueError("Request exceeds 64 KB.")
                 body = self._read_json()
+
+                if parsed.path == "/api/credentials":
+                    if not isinstance(body, dict):
+                        raise ValueError("Choose a Google service account JSON key.")
+                    email = save_service_account(ctx.credentials_path, body)
+                    self._send_json({"service_account_email": email})
+                    return
+
+                if parsed.path == "/api/choose-folder":
+                    start = ctx.helper_dir / Path(body.get("papers_dir") or ctx.papers_dir).expanduser()
+                    if not start.is_dir():
+                        start = ctx.workspace_dir
+                    try:
+                        result = subprocess.run(
+                            [sys.executable, str(Path(__file__).with_name("folder_picker.py")), str(start)],
+                            capture_output=True, check=True, text=True,
+                        )
+                        selected = json.loads(result.stdout)
+                    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError):
+                        self._send_json({"browser_picker": True})
+                        return
+                    if not selected:
+                        self._send_json({})
+                        return
+                    self._send_json({"papers_dir": selected, "candidates": discover_candidates(selected)})
+                    return
 
                 if parsed.path == "/api/discover-candidates":
                     p_dir = Path(body.get("papers_dir") or ctx.papers_dir).expanduser()

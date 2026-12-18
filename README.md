@@ -44,9 +44,13 @@ To run without auto-opening a browser or on another port:
 uv run python createSheets.py ui --port 8585 --no-browser
 ```
 
+New workbooks use a local timestamp and one random letter or digit, for example `GradingSheet_20261218_153012_K.xlsx`. A saved custom title is retained.
+
+In **Candidates**, click **Choose folder & scan** to fill in the folder path and load IDs from PDF filenames. Click **Save Config JSON** to keep the path for future scans. If the local Tk folder dialog is unavailable, the browser supplies only the folder name. Enter its full path before saving.
+
 ### 2. Share Target Google Sheet with Service Account
 1. Create a blank Google Sheet in Google Drive.
-2. Copy the service account email shown in the UI (or inspect `credentials.json` -> `client_email`, or run `uv run python createSheets.py test-auth`).
+2. In **Google Sheets Sync**, click **Upload credentials** and select your Google service account JSON key. The local UI validates and saves it to `helper/credentials.json` by default. Copy the displayed email.
 3. Share the Google Sheet with that email as **Editor**.
 4. Paste the Google Sheet URL into the UI and click **Sync to Google Sheets**.
 

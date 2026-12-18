@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from google.oauth2.service_account import Credentials
@@ -158,6 +159,29 @@ def _borders_req(sheet_id: int, start_row: int, end_row: int, start_col: int, en
             "innerVertical": border,
         }
     }
+
+
+def save_service_account(path: Path, info: dict[str, Any]) -> str:
+    """Validate locally before atomically replacing the private key file."""
+    email = info.get("client_email")
+    if (info.get("type") != "service_account"
+            or not isinstance(email, str) or "@" not in email
+            or info.get("token_uri") != "https://oauth2.googleapis.com/token"):
+        raise ValueError("Choose a Google service account JSON key.")
+    try:
+        Credentials.from_service_account_info(info, scopes=SCOPES)
+    except Exception:
+        raise ValueError("Invalid service account key. Check the downloaded JSON file.") from None
+
+    tmp = NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
+    temp_path = Path(tmp.name)
+    try:
+        with tmp:
+            json.dump(info, tmp)
+        temp_path.replace(path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return email
 
 
 def get_service_account_email(credentials_path: str | Path) -> str | None:
