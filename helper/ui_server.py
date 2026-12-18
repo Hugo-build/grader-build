@@ -636,10 +636,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div class="card-header">
           <div>
             <h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h20v16H2z M10 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M5 16q3-5 6 0 M14 10h5 M14 14h4"/></svg>Candidates (Summary Rows &amp; Individual Tabs)</h2>
-            <span class="muted">Auto-loaded from papers/*.pdf; add or remove any ID</span>
+            <span class="muted">Scanning replaces the list with PDF filenames, excluding subfolders and the .pdf extension.</span>
           </div>
-          <button class="sm" onclick="scanPapers()">Scan papers/</button>
         </div>
+        <div class="row-flex">
+          <button class="sm" onclick="document.getElementById('papersPicker').click()">Choose folder &amp; scan</button>
+          <input type="file" id="papersPicker" webkitdirectory multiple hidden onchange="scanSelectedFolder(this)" />
+          <span class="muted" id="scanSource">Only filenames are used. PDFs stay on your device.</span>
+        </div>
+        <label for="papersPath" style="margin-top:12px">Folder path for repeat scans</label>
+        <div class="row-flex">
+          <input type="text" id="papersPath" style="flex:1" placeholder="../papers" aria-describedby="papersHint"
+            oninput="state.papers_dir = this.value.trim() || serverMeta.papers_dir"
+            onkeydown="if(event.key==='Enter'){scanPapers();}" />
+          <button class="sm" id="scanPathBtn" onclick="scanPapers()">Scan path</button>
+        </div>
+        <div class="muted" id="papersHint" style="margin:5px 0 12px">To reuse a folder, enter its full path or a path relative to <code>helper/</code> and click Save Config JSON.</div>
+        <label for="newCandInput">Add student numbers manually</label>
         <div class="row-flex">
           <input type="text" id="newCandInput" placeholder="Add candidate ID(s), e.g. 5163 or 5163, 5164" style="flex:1; max-width:360px;" onkeydown="if(event.key==='Enter'){addCandidates();}" />
           <button class="primary sm" onclick="addCandidates()">+ Add</button>
@@ -744,6 +757,8 @@ function renderStats() {
 }
 
 function renderAll() {
+  document.getElementById("papersPath").value = state.papers_dir || serverMeta.papers_dir;
+  document.getElementById("scanSource").textContent = "Only filenames are used. PDFs stay on your device.";
   document.getElementById("titleInput").value = state.title || "";
   document.getElementById("summaryNameInput").value = state.summary_sheet_name || "GradeBook";
   document.getElementById("aggModeSelect").value = state.aggregation_mode || "max";
@@ -887,7 +902,9 @@ function removeGrader(gi) {
   schedulePreview();
 }
 
+let candidateRevision = 0;
 function renderCandidates() {
+  candidateRevision++;
   const wrap = document.getElementById("candidatesContainer");
   wrap.innerHTML = "";
   state.candidates.forEach((c, ci) => {
@@ -929,20 +946,52 @@ function removeCandidate(ci) {
   schedulePreview();
 }
 
+function applyPaperScan(candidates, folder) {
+  if (!candidates.length) {
+    showBanner("No PDFs found directly in " + folder + ". Candidate list unchanged.", "err");
+    return;
+  }
+  state.candidates = candidates;
+  document.getElementById("scanSource").textContent = "Last scan: " + folder;
+  renderCandidates();
+  renderStats();
+  schedulePreview();
+  showBanner(`Loaded ${candidates.length} student IDs from ${folder}.`, "ok");
+}
+
+function scanSelectedFolder(input) {
+  const files = Array.from(input.files);
+  input.value = "";
+  if (!files.length) return;
+  // Browsers expose relative names only. Never send file contents or guess a local path.
+  const folder = files[0].webkitRelativePath.split("/")[0];
+  const ids = files
+    .filter(file => file.webkitRelativePath.split("/").length === 2 && /\.pdf$/i.test(file.name))
+    .map(file => file.name.slice(0, -4).trim())
+    .filter(Boolean);
+  const order = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
+  applyPaperScan([...new Set(ids)].sort(order.compare), folder);
+}
+
 async function scanPapers() {
+  const path = document.getElementById("papersPath").value.trim();
+  if (!path) {
+    showBanner("Enter a folder path or choose a folder.", "err");
+    return;
+  }
+  const btn = document.getElementById("scanPathBtn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const revision = candidateRevision;
   try {
-    const res = await api("/api/discover-candidates", "POST", { papers_dir: state.papers_dir });
-    if (res.candidates.length === 0) {
-      showBanner("No PDF files found in " + res.papers_dir, "err");
-      return;
+    const res = await api("/api/discover-candidates", "POST", { papers_dir: path });
+    if (revision === candidateRevision && state.papers_dir === path) {
+      applyPaperScan(res.candidates, res.papers_dir);
     }
-    state.candidates = res.candidates;
-    renderCandidates();
-    renderStats();
-    schedulePreview();
-    showBanner(`Discovered ${res.candidates.length} candidates from ${res.papers_dir}.`, "ok");
   } catch (e) {
     showBanner(e.message, "err");
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1264,9 +1313,11 @@ def make_handler(ctx: GradingUIContext):
                 body = self._read_json()
 
                 if parsed.path == "/api/discover-candidates":
-                    p_dir = Path(body.get("papers_dir") or ctx.papers_dir)
+                    p_dir = Path(body.get("papers_dir") or ctx.papers_dir).expanduser()
                     if not p_dir.is_absolute():
                         p_dir = (ctx.helper_dir / p_dir).resolve()
+                    if not p_dir.is_dir():
+                        raise ValueError(f"Folder not found: {p_dir}. Check the path or choose a folder.")
                     cands = discover_candidates(p_dir)
                     self._send_json({"candidates": cands, "papers_dir": str(p_dir)})
                     return
